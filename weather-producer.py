@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import time
 from datetime import datetime, timezone
 
@@ -9,6 +10,8 @@ from kafka import KafkaProducer
 from kafka.errors import NoBrokersAvailable
 
 API_KEY = os.getenv("WEATHER_API_KEY", "").strip()
+if API_KEY.lower() in {"your_weatherapi_key_here", "replace_me", "changeme"}:
+    API_KEY = ""
 DEFAULT_CITY = os.getenv("WEATHER_CITY", "SALEM").strip() or "SALEM"
 FETCH_INTERVAL = int(os.getenv("FETCH_INTERVAL_SECONDS", "10"))
 KAFKA_BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "kafka:9092")
@@ -96,7 +99,10 @@ while True:
             cond = data.get("current", {}).get("condition", {}).get("text", "")
             print(f"Sent weather event: {loc} | {temp} C | {cond}")
         except Exception as exc:
-            print(f"Producer error for '{city}': {exc}")
+            safe_msg = re.sub(r"([?&]key=)[^&\s'\"]+", r"\1***", str(exc), flags=re.IGNORECASE)
+            if API_KEY:
+                safe_msg = safe_msg.replace(API_KEY, "***")
+            print(f"Producer error for '{city}': {safe_msg}")
         if len(cities) > 1:
             time.sleep(0.4)
 

@@ -4,6 +4,7 @@ import io
 import json
 import os
 import random
+import re
 import threading
 import time
 from collections import deque
@@ -32,6 +33,8 @@ BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 
 WEATHER_API_KEY = os.getenv("WEATHER_API_KEY", "").strip()
+if WEATHER_API_KEY.lower() in {"your_weatherapi_key_here", "replace_me", "changeme"}:
+    WEATHER_API_KEY = ""
 DEFAULT_CITY = os.getenv("WEATHER_CITY", "SALEM").strip() or "SALEM"
 FETCH_INTERVAL = int(os.getenv("FETCH_INTERVAL_SECONDS", "10"))
 
@@ -703,15 +706,35 @@ def _build_simulated_payload(req: PublishRequest) -> dict[str, Any]:
     }
 
 
+def _sanitize_error(exc: Exception) -> str:
+    """Strip any API key query parameter before returning error text to the UI."""
+    msg = str(exc)
+    msg = re.sub(r"([?&]key=)[^&\s'\"]+", r"\1***", msg, flags=re.IGNORECASE)
+    if WEATHER_API_KEY:
+        msg = msg.replace(WEATHER_API_KEY, "***")
+    return msg
+
+
 def _fetch_live_payload(city: str) -> dict[str, Any]:
     if not WEATHER_API_KEY:
-        raise RuntimeError("WEATHER_API_KEY is not configured in .env")
+        raise RuntimeError(
+            "WEATHER_API_KEY is not configured in .env. Add a valid key from weatherapi.com and restart, or use Simulated mode."
+        )
     url = f"http://api.weatherapi.com/v1/current.json?key={WEATHER_API_KEY}&q={city}&aqi=no"
-    resp = requests.get(url, timeout=8)
-    resp.raise_for_status()
-    data = resp.json()
+    try:
+        resp = requests.get(url, timeout=8)
+        if resp.status_code in (401, 403):
+            raise RuntimeError(
+                "WeatherAPI rejected the API key (401/403). Check WEATHER_API_KEY in .env and restart, or use Simulated mode."
+            )
+        resp.raise_for_status()
+        data = resp.json()
+    except RuntimeError:
+        raise
+    except Exception as exc:
+        raise RuntimeError(_sanitize_error(exc))
     if "error" in data:
-        raise RuntimeError(data["error"].get("message", "WeatherAPI returned an error"))
+        raise RuntimeError(_sanitize_error(Exception(data["error"].get("message", "WeatherAPI returned an error"))))
     data["_meta"] = {
         "source": "dashboard",
         "mode": "live",
