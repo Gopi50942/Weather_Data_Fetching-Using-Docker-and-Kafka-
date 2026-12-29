@@ -2,6 +2,10 @@
 
 A containerized, real-time weather data pipeline powered by **Apache Kafka**, **PostgreSQL**, **FastAPI**, and **Docker Compose**, with a live telemetry dashboard and dynamic multi-city streaming.
 
+**Docker Hub Images:**
+- Pipeline (Producer & Consumer): [`gopisubramani007/weather-kafka-pipeline`](https://hub.docker.com/r/gopisubramani007/weather-kafka-pipeline)
+- Live Dashboard UI: [`gopisubramani007/weather-kafka-dashboard`](https://hub.docker.com/r/gopisubramani007/weather-kafka-dashboard)
+
 ## Architecture
 
 ```mermaid
@@ -26,7 +30,7 @@ flowchart LR
   - **Simulated Event Mode**: Offline demo fallback when API/Wi-Fi is unavailable.
 - **Kafka Admin Console (`http://localhost:8080`)**: Brokers, topics, partitions, messages, and consumer group lag via `provectuslabs/kafka-ui`.
 
-## Quick Start
+## Quick Start (Build From Source)
 
 1. Create your `.env` file from the template:
    ```powershell
@@ -39,10 +43,17 @@ flowchart LR
    docker compose up -d --build
    ```
 
+## Quick Start (Run Prebuilt Images From Docker Hub — No Build Needed)
+
+```powershell
+Copy-Item .env.example .env   # then set WEATHER_API_KEY
+docker compose -f docker-compose.hub.yml up -d
+```
+
 3. Open in browser (wait ~15 seconds for Kafka & PostgreSQL to initialize):
    - **Dashboard**: `http://localhost:8085`
    - **Kafka UI**: `http://localhost:8080`
 
 ## Security
 
-All API keys and environment settings live in `.env` (ignored via `.gitignore`). Never commit real secrets.
+All API keys and environment settings live in `.env` (ignored via `.gitignore` and `.dockerignore`). Never commit real secrets or bake `.env` into Docker images.
