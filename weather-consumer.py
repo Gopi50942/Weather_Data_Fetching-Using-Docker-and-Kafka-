@@ -4,7 +4,11 @@ import time
 
 import psycopg2
 from kafka import KafkaConsumer
-from kafka.errors import NoBrokersAvailable
+
+try:
+    from kafka.errors import NoBrokersAvailable
+except ImportError:
+    from kafka.errors import BrokerNotAvailableError as NoBrokersAvailable
 
 KAFKA_BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "kafka:9092")
 KAFKA_TOPIC = os.getenv("KAFKA_TOPIC", "weather")

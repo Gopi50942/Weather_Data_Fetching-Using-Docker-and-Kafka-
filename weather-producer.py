@@ -7,7 +7,12 @@ from datetime import datetime, timezone
 import psycopg2
 import requests
 from kafka import KafkaProducer
-from kafka.errors import NoBrokersAvailable
+from kafka.errors import KafkaError
+
+try:
+    from kafka.errors import NoBrokersAvailable
+except ImportError:
+    from kafka.errors import BrokerNotAvailableError as NoBrokersAvailable
 
 API_KEY = os.getenv("WEATHER_API_KEY", "").strip()
 if API_KEY.lower() in {"your_weatherapi_key_here", "replace_me", "changeme"}:

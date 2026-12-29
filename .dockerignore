@@ -1,0 +1,11 @@
+.env
+.env.*
+!.env.example
+.git
+.gitignore
+__pycache__/
+*.py[cod]
+*.log
+README.md
+dashboard/
+Weather_Data_Fetching-Using-Docker-and-Kafka-/
