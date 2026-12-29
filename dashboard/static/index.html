@@ -1,0 +1,637 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WeatherStream — Kafka &amp; PostgreSQL Monitor</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <path d="M4 9h10a2.5 2.5 0 1 0-2.5-2.5" />
+            <path d="M4 13.5h13.5a2.5 2.5 0 1 1-2.5 2.5" />
+            <path d="M4 18h6.5" />
+          </svg>
+        </div>
+        <span class="brand-name">WeatherStream</span>
+        <span class="brand-divider" aria-hidden="true"></span>
+        <span class="brand-sub">Kafka Telemetry</span>
+      </div>
+
+      <nav class="tabs" role="tablist" aria-label="Dashboard sections">
+        <button class="tab-btn active" role="tab" aria-selected="true" data-tab="overview">Overview</button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-tab="kafka">Kafka Stream</button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-tab="ledger">Database Ledger</button>
+      </nav>
+
+      <div class="topbar-actions">
+        <div class="conn-pill" id="connection-pill" title="WebSocket telemetry connection">
+          <span class="conn-dot" id="connection-dot"></span>
+          <span id="connection-label">Connecting</span>
+        </div>
+
+        <button class="icon-btn" id="theme-toggle" type="button" aria-label="Toggle color theme" title="Toggle Light / Slate theme">
+          <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"></path>
+          </svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+        </button>
+
+        <a class="btn btn-ghost" id="kafka-ui-link" href="http://localhost:8080" target="_blank" rel="noopener noreferrer">
+          Kafka UI
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M7 17 17 7M7 7h10v10" />
+          </svg>
+        </a>
+
+        <button class="btn btn-secondary" id="open-cities-modal" type="button" title="Add or manage tracked cities">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path>
+            <circle cx="12" cy="10" r="3"></circle>
+          </svg>
+          Cities
+          <span class="btn-count mono" id="cities-count-badge">1</span>
+        </button>
+
+        <button class="btn btn-primary" id="open-publish-modal" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+          Publish Event
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Subtle alert bar only shown when a backend dependency is offline -->
+    <div class="alert-banner hidden" id="service-alert" role="status">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="9"></circle>
+        <path d="M12 8v4M12 16h.01"></path>
+      </svg>
+      <span id="service-alert-text">Waiting for Docker services to connect.</span>
+    </div>
+
+    <!-- OVERVIEW TAB -->
+    <section class="tab-panel active" id="tab-overview" role="tabpanel">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">Pipeline Overview</h1>
+          <p class="page-subtitle">End-to-end weather telemetry streaming from WeatherAPI through Apache Kafka to PostgreSQL.</p>
+        </div>
+        <div class="page-controls">
+          <label class="select-wrap" aria-label="Filter by city">
+            <span class="select-label">City</span>
+            <select id="overview-city-filter">
+              <option value="">All cities</option>
+            </select>
+          </label>
+          <span class="updated-at" id="last-updated-text">Syncing…</span>
+        </div>
+      </div>
+
+      <!-- Quick City Switcher Strip -->
+      <div class="city-strip" id="overview-city-strip" aria-label="Quick city selector">
+        <button type="button" class="city-pill active" data-city="">All cities</button>
+        <button type="button" class="city-pill add-pill" id="strip-add-city-btn">+ Add city</button>
+      </div>
+
+      <!-- KPI Strip -->
+      <div class="kpi-grid">
+        <article class="card kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-label">Latest Reading</span>
+            <span class="badge" id="kpi-source-badge">—</span>
+          </div>
+          <div class="kpi-value-row">
+            <span class="kpi-value mono" id="kpi-temp">—</span>
+            <span class="kpi-unit">°C</span>
+          </div>
+          <div class="kpi-meta" id="kpi-temp-meta">Waiting for telemetry…</div>
+          <div class="kpi-substats" id="kpi-substats">
+            <span>Humidity <strong class="mono" id="kpi-humidity">—</strong></span>
+            <span class="dot-sep">·</span>
+            <span>Wind <strong class="mono" id="kpi-wind">—</strong></span>
+            <span class="dot-sep">·</span>
+            <span>Feels <strong class="mono" id="kpi-feels">—</strong></span>
+          </div>
+        </article>
+
+        <article class="card kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-label">Kafka End Offset</span>
+            <span class="status-chip" id="kpi-kafka-chip">Idle</span>
+          </div>
+          <div class="kpi-value-row">
+            <span class="kpi-value mono" id="kpi-kafka-offset">—</span>
+          </div>
+          <div class="kpi-meta">Topic <code class="inline-code" id="kpi-topic-name">weather</code></div>
+          <div class="kpi-substats">
+            <span>Partitions <strong class="mono" id="kpi-partitions">—</strong></span>
+            <span class="dot-sep">·</span>
+            <span>Lag <strong class="mono" id="kpi-lag">—</strong></span>
+          </div>
+        </article>
+
+        <article class="card kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-label">PostgreSQL Records</span>
+            <span class="status-chip" id="kpi-pg-chip">Idle</span>
+          </div>
+          <div class="kpi-value-row">
+            <span class="kpi-value mono" id="kpi-pg-total">—</span>
+          </div>
+          <div class="kpi-meta">Table <code class="inline-code">weather_data</code></div>
+          <div class="kpi-substats">
+            <span>Rate <strong class="mono" id="kpi-rate">—</strong> / min</span>
+            <span class="dot-sep">·</span>
+            <span>Cities <strong class="mono" id="kpi-city-count">—</strong></span>
+          </div>
+        </article>
+
+        <article class="card kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-label">Mean Temperature</span>
+            <span class="kpi-tag mono" id="kpi-sample-count">n=0</span>
+          </div>
+          <div class="kpi-value-row">
+            <span class="kpi-value mono" id="kpi-avg-temp">—</span>
+            <span class="kpi-unit">°C</span>
+          </div>
+          <div class="range-bar-wrap" aria-label="Temperature range">
+            <div class="range-track">
+              <div class="range-fill" id="kpi-range-fill"></div>
+              <div class="range-marker" id="kpi-range-marker"></div>
+            </div>
+            <div class="range-labels mono">
+              <span id="kpi-min-temp">Min —</span>
+              <span id="kpi-max-temp">Max —</span>
+            </div>
+          </div>
+        </article>
+      </div>
+
+      <!-- Topology Diagram -->
+      <section class="card topology-card" aria-label="Live data pipeline topology">
+        <div class="card-head compact">
+          <div>
+            <h2 class="card-title">Pipeline Topology</h2>
+            <p class="card-desc">Real-time event flow across containerized services</p>
+          </div>
+          <span class="mono micro-muted" id="topology-interval">Interval: 10s</span>
+        </div>
+
+        <div class="topology">
+          <div class="topo-node" id="node-source">
+            <div class="topo-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2z"></path>
+                <path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+              </svg>
+            </div>
+            <div class="topo-title">WeatherAPI</div>
+            <div class="topo-detail" id="topo-source-detail">External REST</div>
+          </div>
+
+          <div class="topo-edge" id="edge-1"><span class="edge-pulse"></span></div>
+
+          <div class="topo-node" id="node-producer">
+            <div class="topo-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M22 2 11 13"></path>
+                <path d="m22 2-7 20-4-9-9-4 20-7z"></path>
+              </svg>
+            </div>
+            <div class="topo-title">Producer</div>
+            <div class="topo-detail mono" id="topo-producer-detail">weather-producer.py</div>
+          </div>
+
+          <div class="topo-edge" id="edge-2"><span class="edge-pulse"></span></div>
+
+          <div class="topo-node accent" id="node-kafka">
+            <div class="topo-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="4" width="18" height="4" rx="1"></rect>
+                <rect x="3" y="10" width="18" height="4" rx="1"></rect>
+                <rect x="3" y="16" width="18" height="4" rx="1"></rect>
+              </svg>
+            </div>
+            <div class="topo-title">Apache Kafka</div>
+            <div class="topo-detail mono" id="topo-kafka-detail">offset — · 0p</div>
+          </div>
+
+          <div class="topo-edge" id="edge-3"><span class="edge-pulse"></span></div>
+
+          <div class="topo-node" id="node-consumer">
+            <div class="topo-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+            </div>
+            <div class="topo-title">Consumer</div>
+            <div class="topo-detail mono" id="topo-consumer-detail">lag —</div>
+          </div>
+
+          <div class="topo-edge" id="edge-4"><span class="edge-pulse"></span></div>
+
+          <div class="topo-node" id="node-postgres">
+            <div class="topo-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
+                <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path>
+                <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path>
+              </svg>
+            </div>
+            <div class="topo-title">PostgreSQL</div>
+            <div class="topo-detail mono" id="topo-pg-detail">0 rows</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Main Analytics Grid -->
+      <div class="analytics-grid">
+        <article class="card chart-card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">Temperature Telemetry</h2>
+              <p class="card-desc">Sequential readings persisted from the Kafka consumer group</p>
+            </div>
+            <div class="segmented" role="group" aria-label="Chart sample window">
+              <button type="button" class="seg-btn" data-limit="15">15</button>
+              <button type="button" class="seg-btn active" data-limit="30">30</button>
+              <button type="button" class="seg-btn" data-limit="100">100</button>
+              <button type="button" class="seg-btn" data-limit="0">All</button>
+            </div>
+          </div>
+          <div class="chart-stage" id="chart-stage">
+            <canvas id="temp-chart"></canvas>
+            <div class="chart-tooltip hidden" id="chart-tooltip"></div>
+            <div class="chart-empty hidden" id="chart-empty">No telemetry records yet. Publish an event or wait for the producer.</div>
+          </div>
+        </article>
+
+        <div class="side-stack">
+          <article class="card">
+            <div class="card-head compact">
+              <div>
+                <h2 class="card-title">Conditions Breakdown</h2>
+                <p class="card-desc">Distribution across stored observations</p>
+              </div>
+            </div>
+            <div class="breakdown-list" id="conditions-list">
+              <div class="empty-inline">Waiting for records…</div>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-head compact">
+              <h2 class="card-title">Runtime Specification</h2>
+            </div>
+            <dl class="spec-list">
+              <div class="spec-row"><dt>Broker</dt><dd class="mono" id="spec-broker">kafka:9092</dd></div>
+              <div class="spec-row"><dt>Topic</dt><dd class="mono" id="spec-topic">weather</dd></div>
+              <div class="spec-row"><dt>Consumer Group</dt><dd class="mono" id="spec-group">weather-group</dd></div>
+              <div class="spec-row"><dt>Database</dt><dd class="mono" id="spec-db">postgres:5432 / weatherdb</dd></div>
+              <div class="spec-row"><dt>Last DB Insert</dt><dd class="mono" id="spec-last-insert">—</dd></div>
+              <div class="spec-row"><dt>WeatherAPI Key</dt><dd id="spec-api-key">—</dd></div>
+            </dl>
+          </article>
+        </div>
+      </div>
+
+      <!-- Recent Records Table -->
+      <article class="card table-card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Recent Ingested Records</h2>
+            <p class="card-desc">Latest rows committed to PostgreSQL by the Kafka consumer</p>
+          </div>
+          <button type="button" class="link-btn" data-jump-tab="ledger">
+            Open full ledger
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M5 12h14M13 6l6 6-6 6"></path>
+            </svg>
+          </button>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>City</th>
+                <th class="num">Temperature</th>
+                <th>Condition</th>
+                <th class="num">Humidity</th>
+                <th class="num">Wind</th>
+                <th>Source</th>
+                <th>Timestamp</th>
+              </tr>
+            </thead>
+            <tbody id="recent-table-body">
+              <tr><td colspan="8" class="empty-cell">Waiting for database rows…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
+    <!-- KAFKA STREAM TAB -->
+    <section class="tab-panel" id="tab-kafka" role="tabpanel">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">Kafka Event Stream</h1>
+          <p class="page-subtitle">Read-only inspector tailing the <code class="inline-code">weather</code> topic without altering consumer group offsets.</p>
+        </div>
+        <div class="page-controls">
+          <button type="button" class="btn btn-secondary" id="kafka-pause-btn">Pause Stream</button>
+          <button type="button" class="btn btn-secondary" id="kafka-refresh-btn">Refresh</button>
+        </div>
+      </div>
+
+      <div class="mini-stats-row">
+        <div class="mini-stat"><span class="mini-label">Topic</span><span class="mini-val mono" id="kview-topic">weather</span></div>
+        <div class="mini-stat"><span class="mini-label">Partitions</span><span class="mini-val mono" id="kview-partitions">—</span></div>
+        <div class="mini-stat"><span class="mini-label">End Offset</span><span class="mini-val mono" id="kview-offset">—</span></div>
+        <div class="mini-stat"><span class="mini-label">Committed Offset</span><span class="mini-val mono" id="kview-committed">—</span></div>
+        <div class="mini-stat"><span class="mini-label">Consumer Lag</span><span class="mini-val mono" id="kview-lag">—</span></div>
+        <div class="mini-stat"><span class="mini-label">Buffered Events</span><span class="mini-val mono" id="kview-buffered">0</span></div>
+      </div>
+
+      <!-- Inline Demo Publisher -->
+      <article class="card inline-publisher">
+        <div class="pub-head">
+          <div>
+            <h2 class="card-title">Quick Event Publisher</h2>
+            <p class="card-desc">Dispatch a live WeatherAPI reading or a simulated payload directly onto Kafka to verify end-to-end ingestion.</p>
+          </div>
+        </div>
+        <form id="inline-publish-form" class="pub-form">
+          <div class="field">
+            <label for="inline-pub-city">City</label>
+            <input id="inline-pub-city" type="text" list="city-presets" value="Salem" placeholder="e.g. Chennai" required />
+          </div>
+          <div class="field">
+            <label for="inline-pub-mode">Mode</label>
+            <select id="inline-pub-mode">
+              <option value="live">Live WeatherAPI</option>
+              <option value="simulated">Simulated (Offline)</option>
+            </select>
+          </div>
+          <div class="field sim-only hidden">
+            <label for="inline-pub-temp">Temp (°C)</label>
+            <input id="inline-pub-temp" type="number" step="0.1" placeholder="Auto" />
+          </div>
+          <div class="field sim-only hidden">
+            <label for="inline-pub-cond">Condition</label>
+            <input id="inline-pub-cond" type="text" placeholder="Auto" />
+          </div>
+          <div class="field field-action">
+            <button type="submit" class="btn btn-primary" id="inline-pub-submit">Send to Kafka</button>
+          </div>
+        </form>
+        <div class="pub-feedback hidden" id="inline-pub-feedback"></div>
+      </article>
+
+      <article class="card table-card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Topic Messages</h2>
+            <p class="card-desc">Click any message row to expand its formatted JSON payload</p>
+          </div>
+          <div class="search-wrap">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+              <circle cx="11" cy="11" r="7"></circle>
+              <path d="m20 20-3.5-3.5"></path>
+            </svg>
+            <input type="search" id="kafka-search" placeholder="Filter city, offset, or JSON…" />
+          </div>
+        </div>
+        <div class="kafka-feed" id="kafka-feed">
+          <div class="empty-cell">Waiting for messages on topic…</div>
+        </div>
+      </article>
+    </section>
+
+    <!-- DATABASE LEDGER TAB -->
+    <section class="tab-panel" id="tab-ledger" role="tabpanel">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">Database Ledger</h1>
+          <p class="page-subtitle">Complete queryable archive stored inside PostgreSQL <code class="inline-code">weather_data</code>.</p>
+        </div>
+        <div class="page-controls">
+          <button type="button" class="btn btn-secondary" id="export-csv-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            Export CSV
+          </button>
+        </div>
+      </div>
+
+      <div class="city-summary-grid" id="city-summary-grid"></div>
+
+      <article class="card table-card">
+        <div class="card-head">
+          <div class="ledger-filters">
+            <div class="search-wrap">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                <circle cx="11" cy="11" r="7"></circle>
+                <path d="m20 20-3.5-3.5"></path>
+              </svg>
+              <input type="search" id="ledger-search" placeholder="Search city, condition, source…" />
+            </div>
+            <label class="select-wrap" aria-label="Filter ledger city">
+              <span class="select-label">City</span>
+              <select id="ledger-city-filter">
+                <option value="">All cities</option>
+              </select>
+            </label>
+          </div>
+          <span class="mono micro-muted" id="ledger-count-label">0 rows</span>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table sortable">
+            <thead>
+              <tr>
+                <th data-sort="id" class="sorted desc">ID</th>
+                <th data-sort="city">City</th>
+                <th data-sort="temperature" class="num">Temp</th>
+                <th data-sort="condition">Condition</th>
+                <th data-sort="humidity" class="num">Humidity</th>
+                <th data-sort="wind_kph" class="num">Wind</th>
+                <th>Source</th>
+                <th data-sort="timestamp">Timestamp</th>
+              </tr>
+            </thead>
+            <tbody id="ledger-table-body">
+              <tr><td colspan="8" class="empty-cell">Loading ledger…</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="table-footer">
+          <span class="mono micro-muted" id="ledger-page-info">Showing 0–0 of 0</span>
+          <div class="pager">
+            <button type="button" class="btn btn-secondary btn-sm" id="ledger-prev">Previous</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="ledger-next">Next</button>
+          </div>
+        </div>
+      </article>
+    </section>
+  </main>
+
+  <!-- Manage Cities Modal -->
+  <div class="modal-backdrop hidden" id="cities-modal" role="dialog" aria-modal="true" aria-labelledby="cities-modal-title">
+    <div class="modal modal-wide">
+      <div class="modal-head">
+        <div>
+          <h2 id="cities-modal-title" class="card-title">Tracked Cities</h2>
+          <p class="card-desc">Add one or multiple cities (comma-separated). Active cities are streamed automatically by the Kafka producer every cycle.</p>
+        </div>
+        <button type="button" class="icon-btn" id="close-cities-modal" aria-label="Close dialog">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <path d="M18 6 6 18M6 6l12 12"></path>
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <form id="add-city-form" class="add-city-row">
+          <input id="new-city-input" type="text" placeholder="Add city or list (e.g. Coimbatore, Madurai, Dubai)" required />
+          <select id="new-city-mode" aria-label="Verification mode">
+            <option value="live">Live API</option>
+            <option value="simulated">Simulated</option>
+          </select>
+          <button type="submit" class="btn btn-primary" id="add-city-submit">Add</button>
+        </form>
+        <div class="pub-feedback hidden" id="city-modal-feedback"></div>
+
+        <div class="preset-block">
+          <span class="mini-label">Quick Add</span>
+          <div class="preset-chips" id="city-preset-chips"></div>
+        </div>
+
+        <div class="tracked-list-wrap">
+          <div class="tracked-list-head">
+            <span class="mini-label">Currently Tracked</span>
+            <span class="mono micro-muted" id="tracked-summary-label">0 active</span>
+          </div>
+          <div class="tracked-list" id="tracked-cities-list">
+            <div class="empty-inline">Loading tracked cities…</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Publish Event Modal -->
+  <div class="modal-backdrop hidden" id="publish-modal" role="dialog" aria-modal="true" aria-labelledby="publish-modal-title">
+    <div class="modal">
+      <div class="modal-head">
+        <div>
+          <h2 id="publish-modal-title" class="card-title">Publish Weather Event</h2>
+          <p class="card-desc">Produces a JSON event to Kafka topic <code class="inline-code">weather</code>. The consumer persists it to PostgreSQL automatically.</p>
+        </div>
+        <button type="button" class="icon-btn" id="close-publish-modal" aria-label="Close dialog">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <path d="M18 6 6 18M6 6l12 12"></path>
+          </svg>
+        </button>
+      </div>
+      <form id="modal-publish-form" class="modal-body">
+        <div class="field">
+          <div class="field-label-row">
+            <label>Select Tracked Cities</label>
+            <button type="button" class="link-btn micro-link" id="modal-select-all-cities">Select all</button>
+          </div>
+          <div class="select-chips" id="modal-city-chips"></div>
+        </div>
+        <div class="field">
+          <label for="modal-city">Or Enter Custom City / Cities (comma-separated)</label>
+          <input id="modal-city" type="text" list="city-presets" placeholder="Leave blank to use selected chips above" />
+        </div>
+        <div class="field">
+          <label for="modal-mode">Event Source Mode</label>
+          <div class="mode-toggle" role="radiogroup">
+            <label class="mode-opt">
+              <input type="radio" name="modal-mode" value="live" checked />
+              <span>
+                <strong>Live WeatherAPI</strong>
+                <small>Fetch real current conditions</small>
+              </span>
+            </label>
+            <label class="mode-opt">
+              <input type="radio" name="modal-mode" value="simulated" />
+              <span>
+                <strong>Simulated Event</strong>
+                <small>Tagged offline demo payload</small>
+              </span>
+            </label>
+          </div>
+        </div>
+        <div class="modal-sim-grid hidden" id="modal-sim-fields">
+          <div class="field">
+            <label for="modal-temp">Temperature (°C)</label>
+            <input id="modal-temp" type="number" step="0.1" min="-60" max="65" placeholder="Auto" />
+          </div>
+          <div class="field">
+            <label for="modal-humidity">Humidity (%)</label>
+            <input id="modal-humidity" type="number" step="1" min="0" max="100" placeholder="Auto" />
+          </div>
+          <div class="field">
+            <label for="modal-wind">Wind (km/h)</label>
+            <input id="modal-wind" type="number" step="0.1" min="0" max="300" placeholder="Auto" />
+          </div>
+          <div class="field">
+            <label for="modal-condition">Condition</label>
+            <input id="modal-condition" type="text" placeholder="e.g. Clear" />
+          </div>
+        </div>
+        <div class="pub-feedback hidden" id="modal-pub-feedback"></div>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-secondary" id="cancel-publish-modal">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="modal-publish-submit">Publish to Kafka</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <datalist id="city-presets">
+    <option value="Salem"></option>
+    <option value="Chennai"></option>
+    <option value="Coimbatore"></option>
+    <option value="Madurai"></option>
+    <option value="Bengaluru"></option>
+    <option value="Hyderabad"></option>
+    <option value="Mumbai"></option>
+    <option value="Dubai"></option>
+    <option value="London"></option>
+    <option value="Tokyo"></option>
+    <option value="Singapore"></option>
+    <option value="New York"></option>
+  </datalist>
+
+  <div class="toast-region" id="toast-region" aria-live="polite"></div>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>
